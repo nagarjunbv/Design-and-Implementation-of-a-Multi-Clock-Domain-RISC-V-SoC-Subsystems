@@ -123,9 +123,8 @@ assign write_en_axi_2        = (addr_r_w[3:0] == 4'd4 && addr_w_comp && data_w_c
 
 assign fifo_write_data_axi_1 =  (addr_r_w[3:0] == 4'd0 )?data_reg: 32'd0;                    
 assign fifo_write_data_axi_2 =  (addr_r_w[3:0] == 4'd4 )?data_reg: 32'd0; 
-assign s1_aw_ready           =  !addr_w_comp &&
-                                                ((s1_aw_addr[3:0] == 4'h0 && !full_r_axi_1) ||
-                                                (s1_aw_addr[3:0] == 4'h4 && !full_r_axi_2));
+// (duplicate assign of s1_aw_ready removed; identical driver kept below
+//  in the write section, with s1_dw_ready and s1_b_resp)
 
 
 
@@ -214,4 +213,12 @@ end
                           
 
       
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     s1_dw_strb, addr_r_w[31:4], addr_out_read[31:4],
+                     1'b0};
+
 endmodule 

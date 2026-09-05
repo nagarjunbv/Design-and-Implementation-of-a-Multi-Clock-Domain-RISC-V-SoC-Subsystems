@@ -33,13 +33,13 @@ assign mant[2] = ((a1&b0)&(a0&b1)) ^ (a1&b1) ;
 assign mant[3] = ((a1&b0)&(a0&b1)) & (a1&b1) ;
 
 assign sum1 = expa + expb ;
-assign sum2 = (a[2:0] == 3'b000 || b[2:0] == 3'b000 )?3'b000: sum1 + 3'b111;
+assign sum2 = (a[2:0] == 3'b000 || b[2:0] == 3'b000 )?4'b0000: sum1 + 4'b0111;
 
 
 always@(*)
 begin
 y = 8'd0;
-sum3 = 5'b0;
+sum3 = 4'b0;
 mant_final = 3'b000;
 shift = 4'b0000;
 

@@ -133,7 +133,7 @@ wire [255:0]data_in_mem_3,data_out_mem_3;
 
 wire [1:0]age_w1,age_w2,age_w3,age_w0;
 
-wire unused;
+wire [2:0] unused;   // byte offset within the cache line; deliberately unused
 wire data_valid_tag_mem;
 wire data_valid_mem_0;
 wire data_valid_mem_1;
@@ -743,6 +743,16 @@ data_l1_valid     = 1'b0;
                lru_update           = 1'b1;
                set_dirty_bit        = 1'b1; 
                write_en_on_hit      = 1'b1;
+               // A write hit completes in this cycle -- mem_en is already
+               // asserted for the hit way and read_write_mem_X is high, so the
+               // block lands in the data array on this edge. It still has to be
+               // ACKNOWLEDGED: data_l1_valid is the only completion signal the
+               // level above has, and read_buffer_d_cache's write_back state
+               // waits on it before it can move on to the refill. Without this
+               // the first dirty eviction hung the whole data path for good.
+               // Nothing caught it earlier because the smoke program never
+               // evicts a dirty block inside its run.
+               data_l1_valid        = 1'b1;
           
           end        
           endcase   

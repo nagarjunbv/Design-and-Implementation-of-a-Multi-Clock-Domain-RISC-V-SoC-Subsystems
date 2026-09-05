@@ -92,7 +92,7 @@ output reg [2:0]branch_operation_wire_out;
     
   
   
-always @(posedge clk or posedge rst)
+always @(posedge clk)
 begin
 
 //pc_plus4_out      <= 32'd0;          

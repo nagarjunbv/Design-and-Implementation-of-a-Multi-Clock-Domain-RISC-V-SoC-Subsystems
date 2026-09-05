@@ -47,7 +47,7 @@ begin
 
 
            csr_wen=1'b0; 
-           csr_operation=1'b0; 
+           csr_operation=2'b00; 
            src_mux_sel_1 =2'd2;    
            src_mux_sel_2=2'd3;
            alu_operation=4'b0000;     
@@ -179,7 +179,14 @@ begin
                             src_mux_sel_2=2'd1;    
                             start_mul=1'b0;        
                             mulh_mul=1'b0; 
-                            alu_operation={fun7[5],fun3};           
+                            // OP-IMM: instruction[30] (fun7[5]) is part of the
+                            // immediate for every op except the shifts, where it
+                            // is the SRLI/SRAI selector. Feeding it into the ALU
+                            // op unconditionally turned ADDI with a negative
+                            // immediate into a SUB: addi x31,x31,-16 computed
+                            // 0-(-16)=+16. Only the shift forms may use it.
+                            alu_operation=(fun3==3'b101 || fun3==3'b001)?
+                                            {fun7[5],fun3} : {1'b0,fun3};
                             alu_out_sel=1'b0; 
                             pc4_sel=1'b0;  
                             extender_mem=2'b00;   
@@ -321,17 +328,28 @@ begin
                     src_mux_sel_2=2'd1;        
                     start_mul=1'b0;            
                     mulh_mul=1'b0;
-                    alu_operation={fun7[5],fun3};                
+                    // Forced to ADD. This used to be {fun7[5],fun3}, but a
+                    // JALR has no funct7 -- those bits are imm[11:5], so
+                    // instr[30] set (any target with imm[10] high) selected
+                    // SUB and the jump went to rs1-imm.
+                    alu_operation=4'b0000;                
                     alu_out_sel=1'b0;
                     pc4_sel=1'b1;
                     extender_mem=2'b00;            
-                    dmem_en=1'b1;              
+                    // JALR is not a memory instruction. dmem_en/alu_dmem_sel
+                    // were both 1, which (a) issued a spurious data read and
+                    // stalled on it, and (b) made write-back take the memory
+                    // result instead of pc+4 -- so rd got whatever that read
+                    // returned, not the return address. Note the address used
+                    // would have been pc+4 anyway, since pc4_sel steers
+                    // alu_out_ex, so it was not even the JALR target.
+                    dmem_en=1'b0;              
                     dmem_wr=1'b0;              
-                    alu_dmem_sel=1'b1;         
+                    alu_dmem_sel=1'b0;         
                     wen_reg_file=1'b1;         
                     rd_reg_out=rd_reg;
-                    extend_wb=3'd4;
-                    inst_complete_wb=1'b0;           
+                    extend_wb=3'd0;
+                    inst_complete_wb=1'b1;           
                     end 
                     
           7'b0100011 : 
@@ -369,8 +387,11 @@ begin
                              extender_mem=2'b01;            
                              dmem_en=1'b1;              
                              dmem_wr=1'b1;              
-                             alu_dmem_sel=1'b1;         
-                             wen_reg_file=1'b1;         
+                             alu_dmem_sel=1'b0;         
+                             // A store writes memory, not a register. This was 1, and rd_reg_out
+                             // carries rs2 for a store, so every SH wrote the
+                             // load-return path back into its own source register.
+                             wen_reg_file=1'b0;         
                              rd_reg_out=rs2_reg;
                              extend_wb=3'd0;
                              inst_complete_wb=1'b1;
@@ -388,8 +409,11 @@ begin
                              extender_mem=2'b10;            
                              dmem_en=1'b1;              
                              dmem_wr=1'b1;              
-                             alu_dmem_sel=1'b1;         
-                             wen_reg_file=1'b1;         
+                             alu_dmem_sel=1'b0;         
+                             // A store writes memory, not a register. This was 1, and rd_reg_out
+                             // carries rs2 for a store, so every SB wrote the
+                             // load-return path back into its own source register.
+                             wen_reg_file=1'b0;         
                              rd_reg_out=rs2_reg;
                              extend_wb=3'd0;
                              inst_complete_wb=1'b1;
@@ -472,7 +496,12 @@ begin
                                src_mux_sel_2=2'd1;        
                                start_mul=1'b0;            
                                mulh_mul=1'b0;
-                               alu_operation=4'b0001;    ///---- 0001 is shift left operation               
+                               // immediate_generator already returns the U-type
+                               // immediate pre-shifted ({instr[31:12],12'b0}),
+                               // so LUI is 0 + imm, not 0 << imm. The shift-left
+                               // op here made src_a (hardwired 0 for sel 2) the
+                               // shifted operand, so LUI always wrote 0.
+                               alu_operation=4'b0000;    ///---- add: 0 + (imm<<12)
                                alu_out_sel=1'b0;
                                pc4_sel=1'b0;
                                extender_mem=2'b00;            
@@ -482,7 +511,9 @@ begin
                                wen_reg_file=1'b1;         
                                rd_reg_out=rd_reg;
                                extend_wb=3'd0;
-                               inst_complete_wb=1'b0;
+                               // LUI retires like any other ALU op; it was the
+                               // only one not counted by the minstret CSR.
+                               inst_complete_wb=1'b1;
                               end
                   
                        
@@ -664,4 +695,12 @@ end
                  
                  
                  
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     clk, rst,
+                     1'b0};
+
 endmodule

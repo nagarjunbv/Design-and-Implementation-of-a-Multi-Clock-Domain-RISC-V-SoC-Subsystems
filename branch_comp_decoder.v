@@ -22,7 +22,11 @@ begin
              
              end
              
-     else if(opcode==7'b1101111)  
+     // JAL and JALR are both unconditional. JALR used to fall through to the
+     // else below and come out as 3'b010, which the comparator does not decode
+     // -- so branch_taken stayed 0 and the fetch stage never redirected. Every
+     // JALR, including every function return, fell through to pc+4.
+     else if(opcode==7'b1101111 || opcode==7'b1100111)  
            begin
            
            operation = 3'b011;

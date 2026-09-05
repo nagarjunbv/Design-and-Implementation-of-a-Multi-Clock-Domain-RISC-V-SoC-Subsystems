@@ -368,6 +368,7 @@ wire [31:0]data_in_src_dma;
 wire [31:0]addr_dest_dma;
 wire addr_valid_dest_dma;
 wire write_req_valid_dest_dma;
+wire write_ack_dest_dma;
 wire [31:0]data_out_dest_dma;
 
 wire int_out_dma;
@@ -388,7 +389,7 @@ dma_controller dma_0(clk_2,rst_2,
                      addr,addr_valid,read_write,
                      data_in,data_out,
                      addr_src_dma,addr_valid_src_dma,read_req_valid_src_dma,data_in_src_dma,
-                     addr_dest_dma,addr_valid_dest_dma,write_req_valid_dest_dma,data_out_dest_dma,
+                     addr_dest_dma,addr_valid_dest_dma,write_req_valid_dest_dma,write_ack_dest_dma,data_out_dest_dma,
                      int_out_dma,dma_bus_req,dam_bus_req_burst,dma_bus_grant
                      );
 
@@ -398,6 +399,10 @@ assign dma_bus_grant = 1'b1;
 assign data_in_src_dma = m2_dr_data;
 
 assign read_req_valid_src_dma = m2_dr_valid && m2_dr_ready;
+
+// Write-side acknowledge, symmetric with the read side above: the write
+// data beat has been accepted by the slave.
+assign write_ack_dest_dma = m2_dw_valid && m2_dw_ready;
 
 
 always@(posedge clk_2)
@@ -579,6 +584,14 @@ begin
 
 end
 
+
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     s1_dw_strb, m2_b_resp, int_out_dma, dma_bus_req, dam_bus_req_burst,
+                     1'b0};
 
 endmodule
 

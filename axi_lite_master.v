@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 module axi_lite_master(clk,rst,
-                       addr,addr_valid,data_out,read_write,data_in,
+                       addr,addr_valid,data_out,read_write,data_in,done,
                        
                        m1_ar_addr,m1_ar_valid,m1_ar_ready,
                        m1_aw_addr,m1_aw_valid,m1_aw_ready,
@@ -17,6 +17,12 @@ input         addr_valid;
 input  [31:0] data_out;
 input         read_write;
 output reg [31:0] data_in;
+
+// One-cycle completion pulse: the read data has been captured into data_in,
+// or the write response has come back. A requester that holds addr_valid
+// until its access finishes needs this; without it there is no way to tell a
+// transaction in flight from one already done.
+output reg        done;
 
 output reg [31:0] m1_ar_addr;
 output reg        m1_ar_valid;
@@ -67,6 +73,7 @@ begin
           m1_b_ready   <= 1'b0;
 
           data_in      <= 32'd0;
+          done         <= 1'b0;
 
           read_active  <= 1'b0;
           write_active <= 1'b0;
@@ -81,6 +88,7 @@ begin
      begin
 
           addr_valid_d <= addr_valid;
+          done         <= 1'b0;
 
 
           if(addr_valid && !addr_valid_d && !read_active && !write_active)
@@ -121,6 +129,7 @@ begin
                data_in      <= m1_dr_data;
                m1_dr_ready  <= 1'b0;
                read_active  <= 1'b0;
+               done         <= 1'b1;
           end
 
 
@@ -155,10 +164,19 @@ begin
                dw_complete   <= 1'b0;
 
                write_active  <= 1'b0;
+               done          <= 1'b1;
           end
 
      end
 
 end
+
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     m1_dr_resp, m1_b_resp,
+                     1'b0};
 
 endmodule

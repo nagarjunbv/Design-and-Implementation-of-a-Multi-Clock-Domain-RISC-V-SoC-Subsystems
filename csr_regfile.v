@@ -20,14 +20,14 @@ module csr_regfile (
     output        mie_out
 );
 
-    reg [31:0] mcycle    = 0;
-    reg [31:0] minstret  = 0;
-    reg [31:0] mstatus   = 0;
-    reg [31:0] mtvec     = 0;
-    reg [31:0] mepc      = 0;
-    reg [31:0] mcause    = 0;
-    reg [31:0] mscratch  = 0;
-    reg [31:0] mie       = 0;
+    reg [31:0] mcycle    ;
+    reg [31:0] minstret  ;
+    reg [31:0] mstatus   ;
+    reg [31:0] mtvec     ;
+    reg [31:0] mepc      ;
+    reg [31:0] mcause    ;
+    reg [31:0] mscratch  ;
+    reg [31:0] mie       ;
 
     assign mtvec_out = mtvec;
     assign mepc_out  = mepc;

@@ -1,6 +1,6 @@
 `timescale 1ns / 1ps
 
-module pipeline_reg_ex_mem(clk,rst,
+module pipeline_reg_ex_mem(clk,rst,en_ex_mem,
                            alu_out_in,
                            rs2_for_mem_in,
                            dmem_en_in,dmem_wr_in,alu_dmem_sel_in,
@@ -26,6 +26,13 @@ module pipeline_reg_ex_mem(clk,rst,
 
 
 input wire clk,rst;
+
+// Hold enable, same polarity as the other pipeline registers in this design:
+// 1 = hold current value (stall), 0 = load the input. Needed so a data-memory
+// access that has not yet returned keeps its request asserted on the bus
+// instead of being shifted out from under the memory stage.
+input wire en_ex_mem;
+
 input wire [31:0]alu_out_in;
 input wire[31:0]rs2_for_mem_in;
 input wire dmem_en_in,dmem_wr_in,alu_dmem_sel_in;        
@@ -53,7 +60,7 @@ output reg branch_result_out;
 
 
 
- always @(posedge clk or posedge rst) 
+ always @(posedge clk) 
  begin
       if (rst)
          begin
@@ -72,7 +79,7 @@ output reg branch_result_out;
         end
           
           
-      else 
+      else if (!en_ex_mem)
         begin
 
 
@@ -88,7 +95,7 @@ output reg branch_result_out;
                 extend_wb_out        <=    extend_wb_in;     
                 inst_complete_id_out <=  inst_complete_id_in; 
                 mul_done_out         <=  mul_done_in; 
-                mul_busy_out         <=   mul_busy_out;
+                mul_busy_out         <=   mul_busy_in;
                 branch_result_out    <=  branch_result_in;
 
 
@@ -111,4 +118,8 @@ end
 
 
 
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
 endmodule

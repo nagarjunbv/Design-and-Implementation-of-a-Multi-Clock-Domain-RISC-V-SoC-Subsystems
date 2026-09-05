@@ -13,6 +13,7 @@ wire [3:0] mant_a, mant_b;
 
 ///// reg declaration
 reg [3:0] shift_a, shift_b;
+reg signed [5:0] exp_diff;   // full-width exponent difference before narrowing to shift_a/shift_b
 reg [9:0] mant_a_reg, mant_b_reg,a_operand,b_operand;
 
 reg [10:0] sum_mant;
@@ -34,8 +35,8 @@ integer i;
 
 ///// assign
 
-assign exp_a = (a[6:3] == 4'd0)?4'd1:a[6:3];
-assign exp_b = (b[6:3] == 4'd0)?4'd1:b[6:3];
+assign exp_a = (a[6:3] == 4'd0) ? 6'sd1 : $signed({2'b00, a[6:3]});
+assign exp_b = (b[6:3] == 4'd0) ? 6'sd1 : $signed({2'b00, b[6:3]});
 
 assign mant_a = {(a[6:3] != 4'd0), a[2:0]};
 assign mant_b = {(b[6:3] != 4'd0), b[2:0]};
@@ -64,16 +65,18 @@ begin
     leading_1_index = 5'd0;
     norm_shift      = 6'd0;
 
-    exp_final       = 6'd0;
-    exp_final_2     = 6'd0;
+    exp_final       = 7'sd0;
+    exp_final_2     = 7'sd0;
     sing_reg        = 1'b0;
 
     a_grater_reg    = 1'b0;
     b_grater_reg    = 1'b0;
-    mant_rount      = 5'd0;
-    exp_round       = 4'b0;
+    mant_rount      = 6'd0;
+    exp_round       = 7'sd0;
+    i               = 0;   // loop index; defaulted so Yosys infers no latch
     sticky_a        = 1'b0;
     sticky_b        = 1'b0;
+    exp_diff        = 6'sd0;
 
 
     if (a[6:0] == 7'd0 && b[6:0] == 7'd0)
@@ -91,7 +94,14 @@ begin
         y = a;
     end
    
-    else if (a[7] != b[7] &&b[6:0] == a[6:0] && a[6:0] != 7'b1111111)
+    // Equal magnitudes with opposite signs cancel to zero -- for EVERY
+    // magnitude, including the largest one. The old exclusion of 7'b1111111
+    // let that pair fall through to the "an operand is max, saturate" branch
+    // below, so 7f + ff returned 7f instead of 0. Nothing else complemented
+    // it either: the complement select keys off a strict b[6:0] > a[6:0],
+    // which is false when the magnitudes are equal, so the subtraction turned
+    // back into an addition and overflowed.
+    else if (a[7] != b[7] && b[6:0] == a[6:0])
     begin
         y = 0;
     end   
@@ -118,13 +128,15 @@ begin
            
             if (exp_a > exp_b)
             begin
-                shift_a       = exp_a - exp_b;
+                exp_diff      = exp_a - exp_b;
+                shift_a       = exp_diff[3:0];
                 a_grater_reg  = 1'b1;
             end
 
             else if (exp_b > exp_a)
             begin
-                shift_b       = exp_b - exp_a;
+                exp_diff      = exp_b - exp_a;
+                shift_b       = exp_diff[3:0];
                 b_grater_reg  = 1'b1;
             end
 
@@ -146,9 +158,9 @@ begin
             
             
 
-        mant_a_reg =  b_grater_reg ?{2'b00, (({mant_a,4'd0}) >> shift_b) | sticky_a} : {2'b00, {mant_a,4'd0}};
+        mant_a_reg =  b_grater_reg ?{2'b00, (({mant_a,4'd0}) >> shift_b) | {7'b0, sticky_a}} : {2'b00, {mant_a,4'd0}};
 
-        mant_b_reg =  a_grater_reg ?{2'b00, (({mant_b,4'd0}) >> shift_a) | sticky_b} : {2'b00, {mant_b,4'd0}};
+        mant_b_reg =  a_grater_reg ?{2'b00, (({mant_b,4'd0}) >> shift_a) | {7'b0, sticky_b}} : {2'b00, {mant_b,4'd0}};
 
 
 
@@ -157,7 +169,7 @@ begin
 
         a_operand = ((b[6:0] > a[6:0]) && (a[7] ^ b[7]))?(~mant_a_reg) :mant_a_reg;
         b_operand =  ((a[6:0] > b[6:0]) && (a[7] ^ b[7])) ?(~mant_b_reg): mant_b_reg;
-        sum_mant =  a_operand + b_operand +  (a[7] ^ b[7]);
+        sum_mant =  a_operand + b_operand + {10'b0, (a[7] ^ b[7])};
 
        //////  sign calculator 
 
@@ -180,7 +192,7 @@ begin
         begin
             if ((sum_mant[i] == 1'b1) && (found == 1'b0))
             begin
-                leading_1_index = i;
+                leading_1_index = i[4:0];
                 found = 1'b1;
             end
         end
@@ -232,9 +244,9 @@ begin
             sum_mant_norm = sum_mant;
 
             if (exp_a >= exp_b)
-                exp_final_2 = exp_a;
+                exp_final_2 = {exp_a[5], exp_a};
             else
-                exp_final_2 = exp_b;
+                exp_final_2 = {exp_b[5], exp_b};
         end
    end
 
@@ -244,7 +256,7 @@ begin
 
         if (leading_1_index >= 7)            
           
-                exp_final_2 =  leading_1_index -6;
+                exp_final_2 =  $signed({2'b00, leading_1_index}) - 7'sd6;
                             
         end
 end
@@ -255,13 +267,13 @@ end
      if(exp_final_2 == 0)
      begin
    
-           mant_rount =  sum_mant_norm[7:4] ;
+           mant_rount =  {2'b00, sum_mant_norm[7:4]};
      end 
      
      else
      begin
      
-           mant_rount =  sum_mant_norm[7:4] + (sum_mant_norm[3]&(sum_mant_norm[2]|sum_mant_norm[1]|sum_mant_norm[0]|sum_mant_norm[4]));
+           mant_rount =  {2'b00, sum_mant_norm[7:4]} + {5'b0, (sum_mant_norm[3]&(sum_mant_norm[2]|sum_mant_norm[1]|sum_mant_norm[0]|sum_mant_norm[4]))};
      end
      
              
@@ -278,4 +290,12 @@ end
     end
 
 end
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     exp_diff[5:4], sum_mant_norm[10:8], mant_rount[5], mant_rount[3],
+                     1'b0};
+
 endmodule

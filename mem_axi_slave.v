@@ -83,7 +83,13 @@ assign s1_ar_ready  = ~(burst_active_r | burst_active_w);
 /// write 
 assign s1_aw_ready = ~(burst_active_r | burst_active_w| b_valid_reg) ;
 assign s1_dw_ready =   burst_active_w && hit;
-assign data_in     =  (burst_active_w && s1_dw_valid && s1_dw_ready)?{ s1_dw_data[31:24]& {8{s1_dw_strb[3]}}, 
+// Gated on s1_dw_valid only, NOT on s1_dw_ready. s1_dw_ready is
+// burst_active_w && hit, while mem_en is burst_active_w && !hit && s1_dw_valid
+// -- the two are mutually exclusive by construction, so in the one cycle the
+// memory was enabled this drove 0, and in the cycle it drove the real data the
+// memory was no longer enabled. Every write that went out over AXI to main
+// memory stored zero.
+assign data_in     =  (burst_active_w && s1_dw_valid)?{ s1_dw_data[31:24]& {8{s1_dw_strb[3]}}, 
                                                                        s1_dw_data[23:16]& {8{s1_dw_strb[2]}},
                                                                        s1_dw_data[15:8]& {8{s1_dw_strb[1]}},
                                                                        s1_dw_data[7:0]& {8{s1_dw_strb[0]}}}: 32'd0;

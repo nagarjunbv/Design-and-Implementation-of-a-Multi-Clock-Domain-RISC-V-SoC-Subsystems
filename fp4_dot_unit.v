@@ -40,4 +40,12 @@ fp8_adder add5 (add_2, add_3, add_5);
 fp8_adder add6 (add_4, add_5, y);
 
 
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     clk, rst,
+                     1'b0};
+
 endmodule

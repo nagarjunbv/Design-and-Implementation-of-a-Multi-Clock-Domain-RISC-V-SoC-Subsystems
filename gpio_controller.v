@@ -83,6 +83,26 @@ begin
            edge_trigger_int_reg  <= synch_reg2 & int_mask_reg_gpio;
            level_trigger_int_reg <= synch_reg2 & int_mask_reg_gpio;
            
+               
+           
+           int_status_reg_gpio <= ((int_mask_reg_gpio & mux_2_1_mode )|(int_set_reg_gpio))&(~int_clr_reg_gpio);
+       
+         
+       
+       
+     end    
+
+end
+
+/// read 
+
+// Interrupt mode muxing: purely combinational intermediates. Previously
+// computed with blocking assignments inside the posedge-clk block above,
+// which Verilator flags as BLKSEQ. Behaviour is unchanged -- they were
+// read only by int_status_reg_gpio, whose non-blocking update still sees
+// the same values.
+always@(*)
+begin
                case(int_level_edge_mode_reg_gpio[4:3])
                     2'b11:mux4_1_out = synch_reg2^edge_trigger_int_reg;  /// both_edge trigger 
                     2'b01:mux4_1_out = synch_reg2&(~edge_trigger_int_reg) ; ///  +ve 
@@ -105,18 +125,8 @@ begin
                   default: mux_2_1_mode = 32'd0;
                
                endcase
-               
-           
-           int_status_reg_gpio <= ((int_mask_reg_gpio & mux_2_1_mode )|(int_set_reg_gpio))&(~int_clr_reg_gpio);
-       
-         
-       
-       
-     end    
-
 end
 
-/// read 
 always@(*)
 begin
 data_out = 32'd0;
@@ -236,10 +246,19 @@ begin
                               
               
                   
+                  default: ;  // unmapped address: no register written
                   endcase
                   
           end
 
 
 end
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     addr[31:8],
+                     1'b0};
+
 endmodule

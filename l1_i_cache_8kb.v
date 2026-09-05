@@ -115,7 +115,7 @@ wire [255:0]data_in_mem_3,data_out_mem_3;
 
 wire [1:0]age_w1,age_w2,age_w3,age_w0;
 
-wire unused;
+wire [2:0] unused;   // byte offset within the cache line; deliberately unused
 wire data_valid_tag_mem;
 wire data_valid_mem_0;
 wire data_valid_mem_1;

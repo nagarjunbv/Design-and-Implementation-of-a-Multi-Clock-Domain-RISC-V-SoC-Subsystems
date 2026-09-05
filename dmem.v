@@ -10,8 +10,8 @@ module dmem (
     reg [31:0] mem [0:255];
   /////  reg [31:0]read_reg;
 
-    wire [29:0] word_addr;
-    assign word_addr = addr[31:2];   
+    wire [7:0] word_addr;
+    assign word_addr = addr[9:2];   // 256-word array; addr[1:0] are byte offsets   
 
 always @(posedge clk) begin
 
@@ -25,6 +25,14 @@ always @(posedge clk) begin
 
 ////assign rdata  = read_reg;
 
+
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     addr[31:10], addr[1:0],
+                     1'b0};
 
 endmodule
 

@@ -17,7 +17,8 @@ module instruction_decode_stage(clk,rst,pc_plus4_if,pc_if,instruction_if,dest_re
                                 mepc_out_id, /// pc return                          
                                 mtvec_out_id, /// hamdler address                   
                                 mie_out_id ,/// global interrupt enable              
-                                csr_rdata
+                                csr_rdata,
+                                csr_hazard_id
                                 
                                 
                                 
@@ -27,6 +28,13 @@ input clk,rst;
 input [31:0] pc_plus4_if;                                 
 input [31:0] pc_if;                                 
 input [31:0] instruction_if;
+
+// High while this instruction's rs1 is still in flight further down the
+// pipeline. The csr file is read and written here in DECODE, out of reach of
+// every forwarding path, so the write must not commit until the operand is
+// real. The hazard unit holds the instruction in place meanwhile, and the
+// write lands on the cycle the interlock releases.
+input csr_hazard_id;
 input [31:0] wb_data_wb;
 input [4:0] dest_reg_addr_wb;
 input we_regfile_wb;
@@ -83,8 +91,6 @@ wire [4:0]reg_d_address;
 /// csr 
 
 wire [31:0] csr_read_id;
-wire csr_wen;
-wire [1:0]csr_operation;
 
 
 
@@ -108,17 +114,9 @@ wire [1:0]csr_operation;
 
   wire [11:0] csr_addr;  //// selecting requried reg out of 7 
   wire  csr_we;    /// write we
+  wire  csr_we_q;  /// ... qualified by the decode-stage operand interlock
   wire  [1:0]csr_op;    /// operation 00,01,10 - write,set,clear
-  wire  [31:0]csr_wdata;  /// input from reg file 
   //wire  [31:0]csr_rdata;  //// read the data from csr reg , data will be visible after wb
-  wire  trap;   ///  any exception /intrrupt
-  wire  [31:0]trap_pc;    /// current pc address
-  wire  [31:0]trap_cause;  // who cause trap
-  wire  mret; ///   make 1 when trap completed
-  wire  instret; ///  make 1 when instruction completed 
-  wire  [31:0]mtvec_out; ///  handler addresss
-  wire  [31:0]mepc_out;///  returning
-  wire  mie_out;
 
 
 
@@ -152,6 +150,8 @@ assign pc_id       =   pc_if;      /// pc   passing  to nexrt stage
 
 
 assign csr_addr =  instruction_if[31:20];
+
+assign csr_we_q = csr_we && !csr_hazard_id;
 
 
 
@@ -197,7 +197,7 @@ csr_regfile  csr_regfile_id (
                               clk,
                               rst,
                               csr_addr,  //// selecting requried reg out of 7 
-                              csr_we,    /// write we
+                              csr_we_q,  /// write we, held off while rs1 is in flight
                               csr_op,    /// operation 00,01,10 - write,set,clear
                               reg_1_data,  /// input from reg file 
                               csr_rdata,  //// read the data from csr reg , data will be visible after wb
@@ -256,4 +256,12 @@ branch_comp_decoder branch_decoder(opcode,
                                   
                                   
                                   
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     csr_read_id,
+                     1'b0};
+
 endmodule

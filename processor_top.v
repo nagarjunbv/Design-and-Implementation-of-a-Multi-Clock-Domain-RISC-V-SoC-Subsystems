@@ -3,7 +3,8 @@
 module processor_top(clk,rst,trap_in_id,mret_in_id,pc_if_id_pipe_debug,alu_out_mem_stage_debug,
                                    wb_data_debug,wb_addr_debug,
                                    addr_valid_m_axi,read_write_axi,
-                                   addr_m_axi,data_out_m_axi,   data_in_m_axi );
+                                   addr_m_axi,data_out_m_axi,   data_in_m_axi,
+                                   data_valid_m_axi );
 input clk;
 input rst;
 input trap_in_id;
@@ -19,14 +20,18 @@ output addr_valid_m_axi,read_write_axi;
 output [31:0]addr_m_axi,data_out_m_axi;
 input   [31:0]data_in_m_axi;
 
+// Response valid for the data-memory access presented on the master port.
+// Driven by the d-cache read buffer at the SoC level. The pipeline holds
+// until it asserts.
+input data_valid_m_axi;
+
 
 
 ///// wire decleration
 
 //// if stage  wirzz
-wire pc_en;  //branch_result_ex;
 wire [6:0]opcode_ex;
-wire [31:0] pc_ex,branch_addr_ex;
+wire [31:0] pc_ex;
 
 wire [31:0]pc_pluse4_if,pc_if,instruction_if;
 wire  stall_flush_pc;
@@ -79,7 +84,6 @@ wire wen_reg_file_out;
 wire [4:0] rd_reg_out_out;                     
 wire [2:0]extend_wb_out;                       
 wire inst_complete_id_out;                     
-wire branch_result_out;
 
 wire alu_zero;
 
@@ -139,7 +143,6 @@ wire inst_complete_id_mm;
    
 //// mem out 
 
-wire [31:0]mem_stage_out_mm;
 
 
 /////  wb 
@@ -163,8 +166,6 @@ wire inst_complete_wb;
 //////   
 /// pipeline reg en wires 
 
-wire en_if_id;
-wire en_id_ex;
 
 ////  hadard unit wires
 ///  output 
@@ -177,7 +178,9 @@ wire wb_src_2;
 wire stall_pc;
 wire stall_if_id_pipe;
 wire stall_id_ex_pipe;
+wire stall_ex_mem_pipe;
 wire flush_pc;
+wire ifetch_stall;
 wire flush_if_id_pipe;
 wire flush_id_ex_pipe;
 
@@ -207,6 +210,7 @@ wire [31:0]data_out_src_1,data_out_src_2;
 wire [31:0] trap_cause_in_id;
 wire [31:0]mepc_out_id; /// pc return                          
 wire [31:0] mtvec_out_id; /// hamdler address                   
+wire csr_hazard;  /// rs1 of a decoding CSR instruction is still in flight
 wire  mie_out_id; 
 wire [31:0]csr_data_id;
 
@@ -231,7 +235,8 @@ instruction_fetch_stage  if_stage( clk,rst,stall_flush_pc
                                    pc_pluse4_if,pc_if,instruction_if,
                                    trap_in_id,mret_in_id,
                                    mepc_out_id,mtvec_out_id,
-                                   branch_pred_result
+                                   branch_pred_result,
+                                   ifetch_stall
                                    
                                    );
 
@@ -257,12 +262,26 @@ instruction_decode_stage id_stage(clk,rst,pc_pluse4_out,pc_out,instruction_out,r
                                 mepc_out_id, /// pc return                          
                                 mtvec_out_id, /// hamdler address                   
                                 mie_out_id, /// global interrupt enable              
-                                csr_data_id
+                                csr_data_id,
+                                csr_hazard
  
                                   );
 
+// What the MEM stage forwards. This used to be mem_stage_alu_out_mm, the raw
+// ALU result -- which for a load is its ADDRESS. The load-use interlock lets a
+// load reach MEM before its consumer decodes, and the consumer then took the
+// address instead of the loaded value: sw x3,4(x2) right after lw x3,0(x2)
+// stored 0x40 (the address) rather than the data. Select the same way the
+// write-back stage does one cycle later, and put it through the same extender
+// so a forwarded lb/lh is sign extended identically.
+wire [31:0] mem_fwd_raw;
+wire [31:0] mem_fwd_data;
+assign mem_fwd_raw = mem_stage_alu_load_sel_mm ? mem_stage_load_out_mm
+                                               : mem_stage_alu_out_mm;
+data_extender mem_fwd_ext(mem_fwd_raw, extend_wb_mm, mem_fwd_data);
+
 data_forwarding_unit data_fwd( reg_1_data,reg_2_data,alu_src_1,alu_src_2,mem_src_1,mem_src_2,wb_src_1,wb_src_2, /// imput select
-                            alu_mul_out_forwd,mem_stage_alu_out_mm,data_wb,   /// input data
+                            alu_mul_out_forwd,mem_fwd_data,data_wb,   /// input data
                             data_out_src_1,data_out_src_2
                             );                                  
                                   
@@ -348,7 +367,7 @@ branch_comprator branch_comp_id(src_reg_1_out,
 
 
 
-pipeline_reg_ex_mem pipeline_ex_mem(  clk,rst,
+pipeline_reg_ex_mem pipeline_ex_mem(  clk,rst,stall_ex_mem_pipe,
                            alu_out_ex,
                            rs2_for_mem_ex,
                            dmem_en_out,dmem_wr_out,alu_dmem_sel_out,
@@ -377,10 +396,36 @@ pipeline_reg_ex_mem pipeline_ex_mem(  clk,rst,
 
 
 
-memory_stage mem_stage(clk,
-                        alu_out_mm,
-                        rs2_cliped_mm,
-                        dmem_en_mm,dmem_wr_mm,alu_dmem_sel_mm,
+// AXI master interface out of the memory stage. These outputs were declared
+// and wired into axi_lite_master at the SoC level but never driven, leaving
+// the core's whole external-memory path dangling. Driven here from the same
+// memory-stage signals that address the local dmem, so a data-memory access
+// is presented on the AXI master port in the same cycle.
+// The request is held asserted until data_valid_m_axi comes back (see
+// stall_ex_mem_pipe), and the returned data is what the memory stage hands to
+// write-back. This is still a valid/hold handshake rather than a full AXI
+// FSM: that FSM lives in l1_cache_axi_master, below the read buffer.
+assign addr_m_axi       = alu_out_mm;
+assign data_out_m_axi   = rs2_cliped_mm;
+assign addr_valid_m_axi = dmem_en_mm;
+assign read_write_axi   = dmem_wr_mm;
+
+
+// Load data comes back over the master port now, not from a core-private
+// dmem. While the access is still outstanding the write-back controls are
+// forced inactive, so the MEM/WB register latches a bubble instead of
+// repeatedly committing whatever happens to be on the bus. On the cycle the
+// data is valid the real controls go through and the load commits.
+
+wire wen_reg_file_mm_gated;
+wire inst_complete_id_mm_gated;
+
+assign wen_reg_file_mm_gated     = wen_reg_file_mm     && !stall_ex_mem_pipe;
+assign inst_complete_id_mm_gated = inst_complete_id_mm && !stall_ex_mem_pipe;
+
+memory_stage mem_stage(alu_out_mm,
+                        data_in_m_axi,
+                        alu_dmem_sel_mm,
                         mem_stage_alu_out_mm,
                         mem_stage_load_out_mm,
                         mem_stage_alu_load_sel_mm
@@ -392,9 +437,9 @@ memory_stage mem_stage(clk,
 pipeline_reg_mem_wb pipeline_mem_wb(clk,rst,
                                     mem_stage_alu_out_mm,
                                     extend_wb_mm,
-                                    wen_reg_file_mm,
+                                    wen_reg_file_mm_gated,
                                     rd_reg_out_mm,
-                                    inst_complete_id_mm,
+                                    inst_complete_id_mm_gated,
                                     mem_stage_load_out_mm,
                                     mem_stage_alu_load_sel_mm,
                                     
@@ -431,8 +476,11 @@ hazard_detection_unit  hazard_unit( src_reg_1_addr,src_reg_2_addr,    /// iinput
                               start_mul_out,
                               mul_busy_mm,mul_done_mm, /// in 
                               dmem_en_mm,   /// in  from mem stage 
+                              data_valid_m_axi, /// in  from the d-cache read buffer
+                              dmem_en_out,dmem_wr_out, /// in  from ex stage
                               branch_pred_result,
-                              branch_result_out_mm,
+                              branch_result,
+                              wen_reg_file_out,wen_reg_file_mm,wen_wb, /// in  producer write enables
                               
                               alu_src_1,alu_src_2,   /// out 
                               mem_src_1,mem_src_2,
@@ -440,15 +488,27 @@ hazard_detection_unit  hazard_unit( src_reg_1_addr,src_reg_2_addr,    /// iinput
                               stall_pc,
                               stall_if_id_pipe,
                               stall_id_ex_pipe,
+                              stall_ex_mem_pipe,
                               flush_pc,
                               flush_if_id_pipe,
-                              flush_id_ex_pipe
+                              flush_id_ex_pipe,
+                              csr_hazard
                               
                                );
 
 
 
-assign stall_flush_pc = stall_pc | flush_pc;
+// The pc must NOT be frozen on a flush: a flush IS the redirect, and the fetch
+// stage can only load the branch target on a cycle where its pc enable is
+// released. Or-ing flush_pc in here held the pc exactly when it needed to move,
+// so the redirect slipped by a cycle and landed off the back of the branch.
+// Only a real stall freezes the pc now.
+//
+// An instruction-cache miss also freezes the pc, but ONLY the pc: the fetch
+// stage presents a bubble for the duration, so the back end keeps draining
+// instead of stalling behind the miss. The fetch stage latches any redirect
+// that arrives while it is holding the pc for this reason.
+assign stall_flush_pc = stall_pc | ifetch_stall;
 
 
 
@@ -468,5 +528,20 @@ assign alu_out_mem_stage_debug = alu_out_ex;
 
 
 
+
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     alu_zero, mie_out_id,
+                     // branch_result_out_mm: the branch outcome pipelined into MEM.
+                     // The hazard unit resolves flushes off the EX-stage result now,
+                     // so this MEM copy has no consumer left.
+                     // flush_pc: the pc must not be frozen on a redirect (see
+                     // stall_flush_pc above), so the hazard unit's flush_pc output is
+                     // no longer wired into the pc enable.
+                     branch_result_out_mm, flush_pc,
+                     1'b0};
 
 endmodule

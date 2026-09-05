@@ -2,7 +2,7 @@ module dma_controller(clk,rst,
                       addr,addr_valid,read_write,
                       data_in,data_out,
                       addr_src_dma,addr_valid_src_dma,read_req_valid_src_dma,data_in_src_dma,
-                      addr_dest_dma,addr_valid_dest_dma,write_req_valid_dest_dma,data_out_dest_dma,
+                      addr_dest_dma,addr_valid_dest_dma,write_req_valid_dest_dma,write_ack_dest_dma,data_out_dest_dma,
                       int_out_dma,dma_bus_req,dam_bus_req_burst,dma_bus_grant
          
                       );
@@ -16,10 +16,15 @@ output wire [31:0]addr_src_dma;
 output  wire addr_valid_src_dma ;
 output reg [31:0] data_out;                   
 
-input write_req_valid_dest_dma,dma_bus_grant;
+// write_req_valid_dest_dma is the DMA's write REQUEST to the bus wrapper
+// (mirroring addr_valid_dest_dma); write_ack_dest_dma is the wrapper's
+// completion acknowledge. These were originally one net used for both
+// directions, which left the request side undriven.
+input write_ack_dest_dma,dma_bus_grant;
 
 output wire[31:0]addr_dest_dma,data_out_dest_dma;
 output wire addr_valid_dest_dma;
+output wire write_req_valid_dest_dma;
 
 output wire  int_out_dma,dma_bus_req,dam_bus_req_burst;
 
@@ -64,7 +69,6 @@ reg update_burst_counter;
 reg update_size_counter;
 
 
-reg [32:0]sum;
 //// parameters 
 
 parameter idle = 3'b000;
@@ -85,9 +89,21 @@ assign addr_valid_src_dma =  (dma_src_valid_internal)? 1'b1: 1'd0;
 assign addr_dest_dma       =     (dma_dest_valid_internal)? dest_addr_counter_dma : 32'd0;
 assign data_out_dest_dma   =     (dma_dest_valid_internal)? buffer_dma :32'd0;
 assign addr_valid_dest_dma =     (dma_dest_valid_internal)? 1'b1: 1'd0;
+assign write_req_valid_dest_dma= (dma_dest_valid_internal)? 1'b1: 1'd0;
 
 //// interrupt 
-assign int_out_dma = control_dma[3]&done_transfer;
+// status_dma[0], not done_transfer. done_transfer is a combinational pulse
+// that is high for the single update_addrs cycle of the last beat, so the
+// interrupt was one cycle wide and a level-sensitive controller could miss it
+// entirely. status_dma[0] is the sticky version of the same event.
+assign int_out_dma = control_dma[3]&status_dma[0];
+
+// A write to the control register with the start bit set re-arms the engine.
+// idle only leaves for req_bus when status_dma[0] is 0, and status_dma[0] was
+// set on completion and never cleared -- so the controller ran exactly one
+// transfer per reset and then sat in idle for ever.
+wire start_write = addr_valid && read_write &&
+                   (addr[7:0] == 8'h4c) && data_in[0];
 
 //// bus req dam and burest mode 
 assign dma_bus_req = bus_req_dma_mode;
@@ -159,7 +175,7 @@ update_size_counter     = 1'b0;
                          end
             write_data : begin
             
-                              nxt_state =  (write_req_valid_dest_dma)?  update_addrs : write_data; 
+                              nxt_state =  (write_ack_dest_dma)?  update_addrs : write_data; 
                               dma_dest_valid_internal = 1'b1;
                               bus_req_dma_mode       = 1'b1;
                               bus_req_dma_burst_mode = control_dma[4];
@@ -174,8 +190,12 @@ update_size_counter     = 1'b0;
                                 update_size_counter = 1'b1;
                                 bus_req_dma_burst_mode = control_dma[4];
                                 
-                                sum =size_m4_dma[31:0] + src_address_dma ;
-                                done_transfer     =  (sum[31:0]== size_counter_dma)? 1'b1: 1'b0;
+                                // size_m4_dma alone: size*4-4 is the byte offset of the
+                                // last beat, and size_counter_dma counts bytes moved from
+                                // zero. Adding src_address_dma made the transfer length
+                                // depend on where the source happened to live -- src 0x20
+                                // with size 4 moved 12 words instead of 4.
+                                done_transfer     =  (size_m4_dma[31:0]== size_counter_dma)? 1'b1: 1'b0;
                           
                                 bus_req_dma_mode  = 1'b0;
                                 
@@ -237,7 +257,10 @@ end
 always@(posedge clk)
 begin
      if(rst) size_counter_dma <= 32'd0;
-   //  else if(load_src_dest_addr)size_counter_dma <= dest_address_dma;
+     // Reloaded with the src/dest counters. It used to persist across
+     // transfers, so even once the engine could be restarted the second
+     // transfer's done comparison was already satisfied.
+     else if(load_src_dest_addr) size_counter_dma <= 32'd0;
      else if(update_size_counter && control_dma[0] )size_counter_dma <= size_counter_dma + 32'd4;     
 end
 
@@ -253,6 +276,7 @@ end
 //// status updatea
 always@(posedge clk)
 if(rst)               status_dma        <=32'd0;    
+else if(start_write)  status_dma        <=32'd0;
 else if(done_transfer)status_dma   <= {{29{1'b0}}, control_dma[3], ~done_transfer & control_dma[0],1'b1  };
 
 //// read write to registers
@@ -283,6 +307,7 @@ begin
                  8'h54: if(read_write) burst_length_dma <= data_in ;              
                                                           
         
+               default: ;  // unmapped address: no register written
                endcase
           
           end
@@ -294,7 +319,7 @@ begin
 data_out = 32'd0;
    if(addr_valid == 1'b1 && read_write == 1'b0)
      begin
-     case(addr)
+     case(addr[7:0])
                  8'h40: data_out   = src_address_dma;                 
                  8'h44: data_out   = dest_address_dma;                    
                  8'h48: data_out   = size_dma;                     
@@ -312,5 +337,13 @@ end
 
 
 
+
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     addr[31:8], size_m4_dma[32],
+                     1'b0};
 
 endmodule

@@ -11,7 +11,9 @@ module multiplier_pipelined (
     output reg  [31:0] result
 );
     reg        valid_s1, valid_s2, valid_s3;
-    reg        is_mulh_s1, is_mulh_s2, is_mulh_s3;
+    // Only two flag stages are needed: the select happens off is_mulh_s2,
+    // in the same cycle valid_s2 marks the product as ready.
+    reg        is_mulh_s1, is_mulh_s2;
     reg signed [31:0] s1_a;
     reg signed [31:0] s1_b;
 
@@ -26,6 +28,9 @@ module multiplier_pipelined (
             assign shifted_b = booth_b >>> (2 * gi);
             wire [2:0] triplet;
             assign triplet = shifted_b[2:0];
+            // Only the low 3 bits of the shifted multiplicand feed the Booth
+            // triplet; the upper bits are intentionally unused here.
+            wire _unused_ok = &{1'b0, shifted_b[33:3], 1'b0};
             wire signed [63:0] a_ext;
             assign a_ext = {{32{s1_a[31]}}, s1_a};
             reg signed [63:0] pp;
@@ -71,14 +76,13 @@ module multiplier_pipelined (
 
     reg signed [63:0] product;
 
-    always @(posedge clk or posedge rst) begin
+    always @(posedge clk) begin
         if (rst) begin
             valid_s1   <= 1'b0;
             valid_s2   <= 1'b0;
             valid_s3   <= 1'b0;
             is_mulh_s1 <= 1'b0;
             is_mulh_s2 <= 1'b0;
-            is_mulh_s3 <= 1'b0;
             s1_a       <= 32'sd0;
             s1_b       <= 32'sd0;
             product    <= 64'sd0;
@@ -98,9 +102,13 @@ module multiplier_pipelined (
                 product <= sum;
 
             valid_s3   <= valid_s2;
-            is_mulh_s3 <= is_mulh_s2;
+            // is_mulh_s2, not is_mulh_s3. product and valid_s2 both belong to
+            // the operation whose flag is sitting in is_mulh_s2 right now;
+            // is_mulh_s3 still holds the PREVIOUS operation's flag at this
+            // edge. Selecting on it returned the low word for the first mulh
+            // after any mul (and the high word for a mul following a mulh).
             if (valid_s2)
-                result <= is_mulh_s3 ? product[63:32]
+                result <= is_mulh_s2 ? product[63:32]
                                      : product[31:0];
         end
     end

@@ -55,6 +55,7 @@ wire full_r_axi, empty_r_axi ;
 wire [31:0]fifo_read_data_axi,fifo_data_write;
 wire write_en_axi, read_en_axi;
 wire [40:0]fifo_write_data_axi ,fifo_data_read;
+wire r_en, w_en, fifo_empty, fifo_full;
 
 
 
@@ -94,7 +95,7 @@ gpio_controller   gpio_0(clk_2,rst_2,
                        gpio_en,gpio_write,gpio_read,
                        int_out_gpio);
 
-assign addr       = fifo_data_read[39:32];
+assign addr       = {24'b0, fifo_data_read[39:32]};
 assign addr_valid = !fifo_empty;
 assign read_write = fifo_data_read[40];
 assign data_in    = fifo_data_read[31:0];
@@ -106,6 +107,14 @@ assign read_en_axi      =  s1_dr_valid && s1_dr_ready;
 
 /////////////
               
+// One command FIFO carries both directions, and the read-address handshake
+// wins the mux below. If a read address were accepted in the same cycle a
+// write completed, the write's command would be replaced by the read's while
+// b_valid still went back -- a silently dropped write. It cannot happen with
+// the masters in this SoC: axi_lite_master is single-outstanding (read_active /
+// write_active) and the interconnect arbiter gives a slave to one master at a
+// time, so a slave port never sees an AR handshake concurrent with a write
+// completion. Revisit if either master is ever pipelined.
 assign write_en_axi        = (addr_w_comp && data_w_comp || (s1_ar_valid && s1_ar_ready));
 assign fifo_write_data_axi = (s1_ar_valid && s1_ar_ready) ?{1'b0, s1_ar_addr[7:0], 32'd0} : 
                                                         {1'b1, addr_r_w[7:0], data_reg};                     
@@ -194,4 +203,12 @@ end
                           
 
       
+
+// Intentionally unused. Reduced into a dummy net so the design stays
+// warning-free under `verilator --lint-only -Wall` without suppressing
+// UNUSEDSIGNAL globally, which would hide genuinely dead logic later.
+wire _unused_ok = &{1'b0,
+                     s1_ar_addr[31:8], s1_dw_strb, addr_r_w[31:8],
+                     1'b0};
+
 endmodule 
